@@ -132,6 +132,48 @@ void accumulate_uWh_to_Wh(void)
 
 /////////////////////////////////////////////////////////////////////////////////////////
 
+uint16_t energy_minutesToEmpty(void)
+{
+	uint16_t reserve_mAh = (STACK_mAh_NOM>>3); //~0:13% SoC 
+
+	if (adc_getLatestBatteryCurrent_deciAmps() < MIN_DECIAMPS_TO_ESTIMATE_RANGE) { return 9999; } //idle or regen
+	else if (SoC_getBatteryStateNow_mAh() < reserve_mAh)  { return   0; } //pack is empty
+	else //pack is discharging
+	{
+		uint16_t usable_mAh = SoC_getBatteryStateNow_mAh() - reserve_mAh;
+		uint32_t usable_mAminutes = (uint32_t)usable_mAh * 60;
+
+		uint16_t packCurrentMagnitude_deciAmps = adc_getLatestBatteryCurrent_deciAmps();
+		uint32_t packCurrent_mA = (uint32_t)packCurrentMagnitude_deciAmps * 100;
+		
+		uint16_t timeLeft_minutes = usable_mAminutes / packCurrent_mA;
+		return timeLeft_minutes;
+	}
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+
+uint16_t energy_minutesToFull(void)
+{
+	uint16_t reserve_mAh = STACK_mAh_NOM - (STACK_mAh_NOM>>3); //~87:100% SoC
+
+	if (adc_getLatestBatteryCurrent_deciAmps() > -MIN_DECIAMPS_TO_ESTIMATE_RANGE) { return 9999; } //idle or assist
+	else if (SoC_getBatteryStateNow_mAh() > reserve_mAh) { return 0; } //pack is full
+	else //pack is charging
+	{
+		uint16_t usable_mAh = reserve_mAh - SoC_getBatteryStateNow_mAh();
+		uint32_t usable_mAminutes = (uint32_t)usable_mAh * 60;
+
+		uint16_t packCurrentMagnitude_deciAmps = -1 * adc_getLatestBatteryCurrent_deciAmps();
+		uint32_t packCurrent_mA = (uint32_t)packCurrentMagnitude_deciAmps * 100;
+
+		uint16_t timeLeft_minutes = usable_mAminutes / packCurrent_mA;
+		return timeLeft_minutes;
+	}
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+
 void energy_handler(void)
 {
 	if (key_getSampledState() == KEYSTATE_ON) { accumulate_uWh_to_Wh(); }
@@ -141,3 +183,17 @@ void energy_handler(void)
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+
+//JTS2doLater: Add integrator to limit assist/regen energy through motor over any given period
+	// Pseudocode that runs every second:
+	// static uint32_t energyConsumedPastTenMinutes_J = 0;
+	// const uint16_t ENERGY_SUBTRACTED_PER_LOOP_J = 12345; //JTS2doLater: final value TBD
+	// const uint32_t MAX_ALLOWED_ENERGY_PER_TEN_MINUTES 10E6 //JTS2doLater: final value TBD
+	// const uint32_t MAX_ALLOWED_ENERGY_HYSTERESIS_J  100E3 //JTS2doLater: final value TBD
+
+	// energyConsumedPastTenMinutes_J += packVoltageNow_volts() * packCurrentNow_amps();
+
+	// if (energyConsumedPastTenMinutes_J > ENERGY_SUBTRACTED_PER_LOOP_J) { energyConsumedPastTenMinutes_J -= ENERGY_SUBTRACTED_PER_LOOP; }
+
+	// if (energyConsumedPastTenMinutes_J > MAX_ALLOWED_ENERGY_PER_TEN_MINUTES) { LiControl_limitAssist_kW(8000); }
+	// else if (energyConsumedPastTenMinutes_J - MAX_ALLOWED_ENERGY_HYSTERESIS_J < MAX_ALLOWED_ENERGY_PER_TEN_MINUTES) { LiControl_allowFullAssist(); }

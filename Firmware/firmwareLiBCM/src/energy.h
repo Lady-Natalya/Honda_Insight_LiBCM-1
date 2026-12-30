@@ -10,12 +10,17 @@
 
 	#define MIN_Wh_TO_STORE_TRIP 10
 
+	#define MIN_DECIAMPS_TO_ESTIMATE_RANGE 29 //29=2.9 amps
+
 	uint32_t energy_getAssist_Wh(void);
 	uint32_t energy_getRegen_Wh (void);
 	uint32_t energy_getGridCharger_Wh (void);
 	uint32_t energy_getTripMeterAssist_Wh (void);
 	uint32_t energy_getTripMeterRegen_Wh (void);
 	uint32_t energy_getTripMeterGridCharge_Wh (void);
+
+	uint16_t energy_minutesToEmpty(void);
+	uint16_t energy_minutesToFull(void);
 
 	void energy_zeroWh(void);
 	void energy_storeTrip(void);
