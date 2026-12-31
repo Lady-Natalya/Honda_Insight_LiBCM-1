@@ -75,6 +75,12 @@
 
     void lcdTransmit_testText(void);
 
+    #define LCD_FIVE_DIGITS  5
+    #define LCD_FOUR_DIGITS  4
+    #define LCD_THREE_DIGITS 3
+    #define LCD_TWO_DIGITS   2
+    #define LCD_ONE_DIGIT    1
+
     #define LCD_WARN_KEYON_GRID 1
     #define LCD_WARN_FW_EXPIRED 2
     #define LCD_WARN_COVER_GONE 3

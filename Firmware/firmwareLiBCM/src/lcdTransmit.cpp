@@ -19,7 +19,7 @@ bool     areAllStaticValuesDisplayed  =  NO;
 
 //These display variables are reset during key or grid charger state change
 uint16_t timeValue_onScreen        = 0xFFFF;
-//uint16_t consumption_onScreen      = 0xFFFF; //always updates once per cycleFrame
+uint16_t consumption_onScreen      = 0xFFFF;
 uint8_t  packVoltageActual_onScreen   =   0;
 uint8_t  packVoltageSpoofed_onScreen  =   0;
 uint16_t maxEverCellVoltage_onScreen  =   0;
@@ -39,6 +39,39 @@ bool     isBacklightFlashingRequested =  NO;
 
 void lcdTransmit_begin(void) { lcd2.begin(20,4); }
 void lcdTransmit_end(void)   { Wire.end();       }
+
+/////////////////////////////////////////////////////////////////////////////////////////
+
+//build complete string to print, including leading spaces
+//only writes to lcd once, due to massive per-call lcd2.print() overhead
+void printUnsignedWithLeadingSpaces(uint16_t valueToPrint, uint8_t fieldWidth)
+{
+    uint8_t digitCount = 0;
+    uint8_t cursorIndex = 0;
+    char textToPrint[6];
+
+    if      (valueToPrint <    10) { digitCount = 1; }
+    else if (valueToPrint <   100) { digitCount = 2; }
+    else if (valueToPrint <  1000) { digitCount = 3; }
+    else if (valueToPrint < 10000) { digitCount = 4; }
+    else                           { digitCount = 5; }
+
+    if (digitCount > fieldWidth) { lcd2.print('!'); return; } //too many digits to display
+
+    for (uint8_t i = digitCount; i < fieldWidth; i++) { textToPrint[cursorIndex++] = ' '; } //leading spaces
+
+    cursorIndex += digitCount; //move just past rightmost digit
+    textToPrint[cursorIndex] = '\0'; //add end of string character
+
+    for (uint8_t j = 0; j < digitCount; j++)
+    {
+        uint16_t quotient = valueToPrint / 10;
+        textToPrint[--cursorIndex] = (char)('0' + (valueToPrint - (quotient * 10))); //ones digit first, then tens, then hundreds, etc.
+        valueToPrint = quotient;
+    }
+    
+    lcd2.print(textToPrint); //call as few times as possible //glacially slow
+}
 
 /////////////////////////////////////////////////////////////////////////////////////////
 
@@ -122,12 +155,7 @@ bool lcd_printTime_unitless(void)
 
         if (timeValue_onScreen != firmwareExpirationTime_hours)
         {
-            if      (firmwareExpirationTime_hours < 10  ) { lcd2.print(F("   ")); } //("   0":"   9")
-            else if (firmwareExpirationTime_hours < 100 ) { lcd2.print(F("  ") ); } //("  10":"  99")
-            else if (firmwareExpirationTime_hours < 1000) { lcd2.print( (' ' ) ); } //(" 100":" 999")
-
-            lcd2.print(String(firmwareExpirationTime_hours));
-
+            printUnsignedWithLeadingSpaces(firmwareExpirationTime_hours, LCD_FOUR_DIGITS);
             timeValue_onScreen = firmwareExpirationTime_hours;
             didscreenUpdateOccur = SCREEN_UPDATED;
         }
@@ -141,13 +169,7 @@ bool lcd_printTime_unitless(void)
 
         if (timeValue_onScreen != timeSeconds)
         {
-            if      (timeSeconds < 10   ) { lcd2.print(F("    ")); } //("    0":"    9")
-            else if (timeSeconds < 100  ) { lcd2.print(F("   ") ); } //("   10":"   99")
-            else if (timeSeconds < 1000 ) { lcd2.print(F("  ")  ); } //("  100":"  999")
-            else if (timeSeconds < 10000) { lcd2.print( (' ')   ); } //(" 1000":" 9999")
-
-            lcd2.print(String(timeSeconds));
-
+            printUnsignedWithLeadingSpaces(timeSeconds, LCD_FIVE_DIGITS);
             timeValue_onScreen = timeSeconds;
             didscreenUpdateOccur = SCREEN_UPDATED;
         }
@@ -160,62 +182,47 @@ bool lcd_printTime_unitless(void)
 
 //Alternates between:
 //during assist:
-    //"AxxxxWh" = Assist Wh since keyON, and;
-    //"txxxx E" = seconds until pack empty
+    //"xxxminE" = minutes until pack empty
 //during regen:
-    //"RxxxxWh" = Regen Wh since keyON, and;
-    //"txxxx F" = seconds until pack full
+    //"xxxminF" = minutes until pack full
 //during idle:
     //"AxxxxWh" = Assist Wh since keyON, and;
     //"RxxxxWh" = Regen  Wh since keyON
 bool lcd_printConsumption(void)
 {
-    bool didscreenUpdateOccur = SCREEN_DIDNT_UPDATE;
+    constexpr uint8_t UNIT_MIN2EMPTY = 1;
+    constexpr uint8_t UNIT_MIN2FULL  = 2;
+    constexpr uint8_t UNIT_Wh_ASSIST = 3;
+    constexpr uint8_t UNIT_Wh_REGEN  = 4;
 
-    const uint8_t UNIT_aWh = 1; //assist watt hours
-    const uint8_t UNIT_rWh = 2; //regen  watt hours
-    const uint8_t UNIT_t2F = 3; //seconds to full
-    const uint8_t UNIT_t2E = 4; //seconds to empty
+    static uint8_t unit_onScreen = 0;
 
     uint8_t unit = 0;
     uint16_t consumption = 0;
-    static uint8_t cycleFrame_previous = CYCLEFRAME_B;
 
-    if (cycleFrame != cycleFrame_previous) //value only updates once during each cycleFrame
+    bool didscreenUpdateOccur = SCREEN_DIDNT_UPDATE;
+
+    int16_t packCurrent = adc_averageCurrent_getLatest_deciAmps();
+
+    if      (packCurrent > +MIN_DECIAMPS_TO_ESTIMATE_RANGE) { consumption = energy_minutesToEmpty(); unit = UNIT_MIN2EMPTY; }
+    else if (packCurrent < -MIN_DECIAMPS_TO_ESTIMATE_RANGE) { consumption = energy_minutesToFull();  unit = UNIT_MIN2FULL;  }
+    else if (cycleFrame == CYCLEFRAME_A)                    { consumption = energy_getAssist_Wh();   unit = UNIT_Wh_ASSIST; }
+    else /* (cycleFrame == CYCLEFRAME_B)                  */{ consumption = energy_getRegen_Wh();    unit = UNIT_Wh_REGEN;  }
+
+    if ((consumption != consumption_onScreen) || (unit != unit_onScreen))
     {
-        if (adc_getLatestBatteryCurrent_deciAmps() > +MIN_DECIAMPS_TO_ESTIMATE_RANGE) //assist
-        {
-            if (cycleFrame == CYCLEFRAME_A) { consumption = energy_getAssist_Wh();   unit = UNIT_aWh; }
-            else                            { consumption = energy_minutesToEmpty(); unit = UNIT_t2E; }
-        }
-        else if (adc_getLatestBatteryCurrent_deciAmps() < -MIN_DECIAMPS_TO_ESTIMATE_RANGE) //regen
-        {
-            if (cycleFrame == CYCLEFRAME_A) { consumption = energy_getRegen_Wh();   unit = UNIT_rWh; }
-            else                            { consumption = energy_minutesToFull(); unit = UNIT_t2F; }
-        }
-        else //idle
-        {
-            if (cycleFrame == CYCLEFRAME_A) { consumption = energy_getAssist_Wh(); unit = UNIT_aWh; }
-            else                            { consumption = energy_getRegen_Wh();  unit = UNIT_rWh; }
-        }
-
         lcd2.setCursor(12,3);
-                                                                     //(nnnnnUUU:nnnnnUUU)
-        if      (consumption < 10   ) { lcd2.print(F("    ")); } //(    0WhA:    9WhA)
-        else if (consumption < 100  ) { lcd2.print(F("   ") ); } //(   10WhR:   99WhR)
-        else if (consumption < 1000 ) { lcd2.print(F("  ")  ); } //(  100FUL:  999FUL)
-        else if (consumption < 10000) { lcd2.print( (' ')   ); } //( 1000EMP: 9999EMP)
-        lcd2.print(String(consumption));                         //(10000WhA:99999WhA)
 
         switch (unit)
         {
-            case UNIT_aWh: lcd2.print(F("WhA")); break;
-            case UNIT_rWh: lcd2.print(F("WhR")); break;
-            case UNIT_t2F: lcd2.print(F("t:F")); break;
-            case UNIT_t2E: lcd2.print(F("t:E")); break;
+            case UNIT_MIN2EMPTY: printUnsignedWithLeadingSpaces(consumption, LCD_FOUR_DIGITS); lcd2.print(F("minE")); break;
+            case UNIT_MIN2FULL : printUnsignedWithLeadingSpaces(consumption, LCD_FOUR_DIGITS); lcd2.print(F("minF")); break;
+            case UNIT_Wh_ASSIST: printUnsignedWithLeadingSpaces(consumption, LCD_FIVE_DIGITS); lcd2.print(F("WhA" )); break;
+            case UNIT_Wh_REGEN : printUnsignedWithLeadingSpaces(consumption, LCD_FIVE_DIGITS); lcd2.print(F("WhR" )); break;
         }
 
-        cycleFrame_previous = cycleFrame;
+        consumption_onScreen = consumption;
+        unit_onScreen = unit;
         didscreenUpdateOccur = SCREEN_UPDATED;
     }
 
@@ -232,7 +239,7 @@ bool lcd_printSoC(void)
     if (SoC_onScreen != SoC_deciPercent) //'123' = '12.3% SoC'
     {
         lcd2.setCursor(7,3); //'ss.s' screen position
-        if (SoC_deciPercent < 100) { lcd2.print('0'); } //add leading '0' when SoC is less than 10.0%
+        if (SoC_deciPercent < 100) { lcd2.print(' '); } //add leading space when SoC is less than 10.0%
         
         if (key_getSampledState() == KEYSTATE_ON) { lcd2.print(SoC_deciPercent * 0.1, 1);                      } //integrator
         else                                      { lcd2.print(SoC_deciPercent * 0.1, 0); lcd2.print(F(".x")); } //uint SoC LUT 
@@ -254,10 +261,7 @@ bool lcd_printStackVoltage_actual(void)
     if (packVoltageActual_onScreen != packVoltageActual)
     {
         lcd2.setCursor(12,1); //'rrr~'
-        if(packVoltageActual <  10) { lcd2.print('0'); }
-        if(packVoltageActual < 100) { lcd2.print('0'); }
-        lcd2.print(packVoltageActual);
-
+        printUnsignedWithLeadingSpaces(packVoltageActual, LCD_THREE_DIGITS);
         packVoltageActual_onScreen = packVoltageActual;
         didscreenUpdateOccur = SCREEN_UPDATED;
     }
@@ -275,10 +279,7 @@ bool lcd_printStackVoltage_spoofed(void)
     if (packVoltageSpoofed_onScreen != packVoltageSpoofed)
     {
         lcd2.setCursor(16,1); //'mmmV'
-        if(packVoltageSpoofed <  10) { lcd2.print('0'); }
-        if(packVoltageSpoofed < 100) { lcd2.print('0'); }
-        lcd2.print(packVoltageSpoofed);
-
+        printUnsignedWithLeadingSpaces(packVoltageSpoofed, LCD_THREE_DIGITS);
         packVoltageSpoofed_onScreen = packVoltageSpoofed;
         didscreenUpdateOccur = SCREEN_UPDATED;
     }
@@ -436,10 +437,7 @@ bool lcd_printCellVoltage_delta(void)
         uint16_t deltaVoltage_mV = deltaVoltage_LTC6804 * 0.1;
         if (deltaVoltage_mV > 999) { deltaVoltage_mV = 999; }
 
-        if (deltaVoltage_mV < 10 ) { lcd2.print(' '); } //one digit  // 0: 9
-        if (deltaVoltage_mV < 100) { lcd2.print(' '); } //two digits //10:99
-
-        lcd2.print(deltaVoltage_mV); //'dddmV'
+        printUnsignedWithLeadingSpaces(deltaVoltage_mV, LCD_THREE_DIGITS);
 
         didscreenUpdateOccur = SCREEN_UPDATED;
     }
@@ -457,8 +455,8 @@ bool lcd_printCurrent(void)
 
     if (deciAmps_onScreen != adc_getLatestBatteryCurrent_deciAmps())
     {
-        int16_t deciAmps = adc_getLatestBatteryCurrent_deciAmps();
-        int16_t abs_deciAmps = abs(deciAmps);
+        int16_t      deciAmps = adc_getLatestBatteryCurrent_deciAmps();
+        uint16_t abs_deciAmps = abs(deciAmps);
 
         lcd2.setCursor(6,2);
   
@@ -537,7 +535,7 @@ bool lcd_printPower(void)
 
     if (deci_kW != deci_kW_onScreen)
     {
-        int16_t abs_deci_kW = abs(deci_kW);
+        uint16_t abs_deci_kW = abs(deci_kW);
 
         lcd2.setCursor(13,2);
 
@@ -617,7 +615,7 @@ void lcd_resetVariablesToDefault(void)
 {
     cycleFrame          = CYCLEFRAME_A;
     timeValue_onScreen        = 0xFFFF;
-    //consumption_onScreen      = 0xFFFF;
+    consumption_onScreen      = 0xFFFF;
     packVoltageActual_onScreen   =   0;
     packVoltageSpoofed_onScreen  =   0;
     SoC_onScreen                 =   0;
@@ -716,7 +714,8 @@ void lcdTransmit_splashscreenKeyOff(void)
 {
     lcd2.clear();
     lcd2.setCursor(0,0);
-    lcd2.print(F("LiBCM v")); lcd2.print(String(FW_VERSION));
+    lcd2.print(F("LiBCM v"));
+    lcd2.print(String(FW_VERSION));
     lcd2.setCursor(0,1);
     lcd2.print(F("FW Hours Left: "));
     lcd2.print(String(REQUIRED_FIRMWARE_UPDATE_PERIOD_HOURS - eeprom_hoursSinceLastFirmwareUpdate_get() ));
@@ -828,10 +827,14 @@ void updateNextVariable(void)
     //      |****|****|****|****    cellDeltamV   packAmps    power_kW
     //Row2 "dddmV -cc.cA -pp.pkW" | dddmV         -cc.cA      -pp.pkW
     //
-    //      |****|****|****|****    uptimeKeyOn*  packSoC     Wh(assist)*   //*cycles between these two parameters
-    //Row3 "tuuuuu ss.s% RxxxxWh" | tuuuuu        ss.s%       AxxxxWh
+    //      |****|****|****|****    uptimeKeyOn*  packSoC     Wh(assist)*   //*cycles between these four parameters
+    //Row3 "tuuuuu ss.s% RxxxxWh" | tuuuuu        ss.s%       xxxxxWhA
     //                              expiration*               Wh(regen)*
-    //                              FWuuuu                    RxxxxWh
+    //                              FWuuuu                    xxxxxWhR
+    //                                                        minutesToEmpty*
+    //                                                        xxxxminE
+    //                                                        minutesToFull*
+    //                                                        xxxxminF
 
 //writes the above static data, one element per call:
 bool updateNextStatic(void)
@@ -854,7 +857,7 @@ bool updateNextStatic(void)
         case LCDSTATIC_SoC:           lcd2.setCursor( 6,3); lcd2.print(F(" ss.s% ")); break;
         case LCDSTATIC_CURRENT:       lcd2.setCursor( 6,2); lcd2.print(F("-cc.cA ")); break;
         case LCDSTATIC_TEMP_BATTERY:  lcd2.setCursor(11,0); lcd2.print(F(" kkC")   ); break;
-        case LCDSTATIC_WATT_HOURS:    lcd2.setCursor(13,3); lcd2.print(F("AqqqqWh")); break;
+        case LCDSTATIC_WATT_HOURS:    lcd2.setCursor(13,3); lcd2.print(F("qqqqWhA")); break;
         default:                                                                      break;
     }
 

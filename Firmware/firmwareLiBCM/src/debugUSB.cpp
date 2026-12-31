@@ -262,7 +262,7 @@ void debugUSB_printLatestData(void)
 
 void debugUSB_printHardwareRevision(void)
 {
-    Serial.print(F("\nHW:"));
+    Serial.print(F("\nrev"));
     if      (gpio_getHardwareRevision() == HW_REV_C) { Serial.print('C'); }
     else if (gpio_getHardwareRevision() == HW_REV_D) { Serial.print('D'); }
     else if (gpio_getHardwareRevision() == HW_REV_E) { Serial.print('E'); }
@@ -277,9 +277,9 @@ void debugUSB_printConfigParameters(void)
         Serial.print(F("/+00%"));
     #elif defined SET_CURRENT_HACK_20
         Serial.print(F("/+20%"));
-    #elif defined SET_CURRENT_HACK_20
+    #elif defined SET_CURRENT_HACK_40
         Serial.print(F("/+40%"));
-    #elif defined SET_CURRENT_HACK_20
+    #elif defined SET_CURRENT_HACK_60
         Serial.print(F("/+60%"));
     #endif
 
@@ -305,9 +305,21 @@ void debugUSB_printConfigParameters(void)
         Serial.print(F("/Vs=all"));
     #endif
 
-    Serial.print(F("/Heat:"));
-    if (heater_isConnected() == HEATER_NOT_CONNECTED) { Serial.print('N'); }
-    else                                              { Serial.print('Y'); }
+    #ifdef        GRIDCHARGER_IS_1500W
+        Serial.print(F("1k5W"));
+    #elif defined GRIDCHARGER_IS_NOT_1500W
+        //no need to display anything
+    #endif
+
+    //both displays can connect simultaneously
+    #ifdef LCD_4X20_CONNECTED
+        Serial.print(F("/4x20"));
+    #endif
+    #ifdef LIDISPLAY_CONNECTED
+        Serial.print(F("/LiD"));
+    #endif
+
+    if (heater_isConnected() == HEATER_NOT_CONNECTED) { (F("/Heat")); }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

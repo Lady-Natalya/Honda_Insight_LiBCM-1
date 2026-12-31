@@ -7,8 +7,8 @@
     #define config_h
     #include "src/libcm.h"
 
-    #define FW_VERSION "0.9.6dN"
-    #define BUILD_DATE "2026DEC30"
+    #define FW_VERSION "0.9.6eN"
+    #define BUILD_DATE "2026DEC31"
 
     //////////////////////////////////////////////////////////////////
 

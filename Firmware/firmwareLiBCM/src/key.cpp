@@ -22,7 +22,7 @@ void key_handleKeyEvent_off(void)
     METSCI_disable();
     LTC68042cell_acquireAllCellVoltages();
     SoC_updateUsingLatestOpenCircuitVoltage(); //JTS2doLater: Add ten minute delay before VoC->SoC LUT
-    adc_calibrateBatteryCurrentSensorOffset(DEBUG_TEXT_ENABLED); //JTS2doNext: move to keyON
+    adc_calibrateBatteryCurrentSensorOffset(DEBUG_TEXT_ENABLED);
     gpio_turnPowerSensors_off();
     LTC68042configure_handleKeyStateChange();
     vPackSpoof_handleKeyOFF();
@@ -45,7 +45,9 @@ void key_handleKeyEvent_on(void)
     gpio_turnPowerSensors_on();
     LTC68042configure_programVolatileDefaults(); //turn discharge resistors off, set ADC LPF, etc.
     LTC68042configure_handleKeyStateChange();
+    adc_averageCurrent_initialize();
     vPackSpoof_handleKeyON();
+    adc_calibrateBatteryCurrentSensorOffset(DEBUG_TEXT_DISABLED);
     energy_zeroWh();
     LED(1,HIGH);
 
@@ -54,7 +56,6 @@ void key_handleKeyEvent_on(void)
 
 /////////////////////////////////////////////////////////////////////////////////////////
 
-//JTS2doLater: make 'KEYSTATE_OFF_JUSTOCCURRED' persist for one second (before reporting 'keyOff')
 bool key_didStateChange(void)
 {
     bool didKeyStateChange = NO;

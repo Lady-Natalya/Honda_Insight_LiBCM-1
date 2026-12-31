@@ -62,9 +62,9 @@ void energy_storeTrip(void)
 		(wattHours_assist > MIN_Wh_TO_STORE_TRIP)  )
 	{
 		eeprom_wattHourHistory_storeSession(time_sinceLatestKeyOn_seconds(),
-											distance_TBD,
-											wattHours_assist,
-											wattHours_regen               );
+											                   distance_TBD,
+											               wattHours_assist,
+											                wattHours_regen );
 	}
 
 	#ifdef LIDISPLAY_CONNECTED
@@ -136,14 +136,14 @@ uint16_t energy_minutesToEmpty(void)
 {
 	uint16_t reserve_mAh = (STACK_mAh_NOM>>3); //~0:13% SoC 
 
-	if (adc_getLatestBatteryCurrent_deciAmps() < MIN_DECIAMPS_TO_ESTIMATE_RANGE) { return 9999; } //idle or regen
+	if (adc_averageCurrent_getLatest_deciAmps() < MIN_DECIAMPS_TO_ESTIMATE_RANGE) { return 999; } //idle or regen
 	else if (SoC_getBatteryStateNow_mAh() < reserve_mAh)  { return   0; } //pack is empty
 	else //pack is discharging
 	{
 		uint16_t usable_mAh = SoC_getBatteryStateNow_mAh() - reserve_mAh;
 		uint32_t usable_mAminutes = (uint32_t)usable_mAh * 60;
 
-		uint16_t packCurrentMagnitude_deciAmps = adc_getLatestBatteryCurrent_deciAmps();
+		uint16_t packCurrentMagnitude_deciAmps = adc_averageCurrent_getLatest_deciAmps(); //assist current is positive
 		uint32_t packCurrent_mA = (uint32_t)packCurrentMagnitude_deciAmps * 100;
 		
 		uint16_t timeLeft_minutes = usable_mAminutes / packCurrent_mA;
@@ -157,14 +157,14 @@ uint16_t energy_minutesToFull(void)
 {
 	uint16_t reserve_mAh = STACK_mAh_NOM - (STACK_mAh_NOM>>3); //~87:100% SoC
 
-	if (adc_getLatestBatteryCurrent_deciAmps() > -MIN_DECIAMPS_TO_ESTIMATE_RANGE) { return 9999; } //idle or assist
+	if (adc_averageCurrent_getLatest_deciAmps() > -MIN_DECIAMPS_TO_ESTIMATE_RANGE) { return 999; } //idle or assist
 	else if (SoC_getBatteryStateNow_mAh() > reserve_mAh) { return 0; } //pack is full
 	else //pack is charging
 	{
 		uint16_t usable_mAh = reserve_mAh - SoC_getBatteryStateNow_mAh();
 		uint32_t usable_mAminutes = (uint32_t)usable_mAh * 60;
 
-		uint16_t packCurrentMagnitude_deciAmps = -1 * adc_getLatestBatteryCurrent_deciAmps();
+		uint16_t packCurrentMagnitude_deciAmps = -1 * adc_averageCurrent_getLatest_deciAmps(); //regen current is negative
 		uint32_t packCurrent_mA = (uint32_t)packCurrentMagnitude_deciAmps * 100;
 
 		uint16_t timeLeft_minutes = usable_mAminutes / packCurrent_mA;
