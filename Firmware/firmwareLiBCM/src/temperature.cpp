@@ -311,6 +311,7 @@ int8_t temperature_measureOneSensor_degC(uint8_t thermistorPin)
     //
     //Rather than do the above math, LiBCM uses a lookup table (derived from the above equations):
 
+    //JTS2doNow: Change this to LUT (just like Voc->SoC)
     int16_t tempMeasured_celsius = 0;
     if      (countsADC > 1000) { tempMeasured_celsius = TEMPERATURE_SENSOR_FAULT_LO; } //sensor unplugged //or VERY cold
     else if (countsADC >  971) { tempMeasured_celsius = -30; } //MCM expecting uint8_t, where T_MCM = T_actual + 30 //So MCM can only receive down to -30 degC

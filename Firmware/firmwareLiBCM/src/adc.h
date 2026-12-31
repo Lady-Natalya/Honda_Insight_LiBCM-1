@@ -12,13 +12,27 @@
     int16_t adc_getLatestSpoofedCurrent_amps(void);
     int16_t adc_getLatestSpoofedCurrent_deciAmps(void);
 
+    int16_t adc_averageCurrent_getLatest_deciAmps(void);
+    void    adc_averageCurrent_initialize(void);
+  //#define ADC_AVERAGE_CURRENT_BITSHIFTS 3 // 8 samples
+  //#define ADC_AVERAGE_CURRENT_BITSHIFTS 4 //16 samples
+    #define ADC_AVERAGE_CURRENT_BITSHIFTS 5 //32 samples
+  //#define ADC_AVERAGE_CURRENT_BITSHIFTS 6 //64 samples
+    static_assert(((1023u << ADC_AVERAGE_CURRENT_BITSHIFTS) <= UINT16_MAX), "ADC_AVERAGE_CURRENT_BITSHIFTS overflows");
+    #define ADC_AVERAGE_CURRENT_NUMSAMPLES (1u << ADC_AVERAGE_CURRENT_BITSHIFTS)
+    //throw an error if someone tries to average more than QTY64 samples
+    
+
+    void adc_removeCurrentSensorCal(void);
+
     void adc_updateBatteryCurrent(void);
 
     uint16_t adc_getTemperature_counts(uint8_t tempToMeasure);
 
     void adc_calibrateBatteryCurrentSensorOffset(uint8_t isDebugTextSent);
 
-    #define ADC_NOMINAL_0A_COUNTS 332 //calculated ADC 10b result when no current flows through sensor
+    #define ADC_NOMINAL_0A_COUNTS 330 //calculated ADC 10b result when no current flows through sensor
+    #define ADC_DECIAMP_OFFSET_ZERO_CURRENT ((ADC_NOMINAL_0A_COUNTS*69)>>5)
     #define ADC_MILLIAMPS_PER_COUNT 215 //Derivation here: ~/Electronics/PCB (KiCAD)/RevC/V&V/OEM Current Sensor.ods
 
 #endif

@@ -9,7 +9,7 @@
   For more information, see http://unlicense.org/ or
   the accompanying (un)LICENSE file
 
-  https://github.com/arnakazim/lcd_I2C_jts-library
+  https://github.com/arnakazim/
 */
 
 #ifndef lcd_I2C_h
@@ -80,7 +80,7 @@
     #define LCD_CURSORSHIFT_SC_BIT  0b00001000
     #define LCD_CURSORSHIFT_RL_BIT  0b00000100
 
-    #define LCD_FUNCTIONSET_DL_BIT  0b00010000
+    #define LCD_FUNCTIONSET_DL_BIT  0b00010000 //8-bit mode
     #define LCD_FUNCTIONSET_N_BIT   0b00001000
     #define LCD_FUNCTIONSET_F_BIT   0b00000100
 
@@ -107,8 +107,7 @@
         
         void initializationRoutine();
 
-        void send(uint8_t data);
-        void sendQuartet(uint8_t data, uint8_t includeDelayAfterWrite);
+        void sendNibble(uint8_t data);
         void setCtrlRegisterBit(uint8_t bit, bool state);
         void setDsplRegisterBit(uint8_t bit, bool state);
         void setEntryModeBit(uint8_t bit, bool state);

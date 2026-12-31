@@ -22,12 +22,6 @@
 #include "lcd_I2C.h"
 #include "libcm.h"
 
-#define NO_DELAY 0
-#define ADD_DELAY 1
-
-#define SEND_STOP_BIT 0
-#define SEND_RESTART_BIT 1
-
 lcd_I2C_jts::lcd_I2C_jts(uint8_t address) { _i2cLcdAddress = address; }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -42,53 +36,25 @@ void lcd_I2C_jts::setRowOffsets(int row1, int row2, int row3, int row4)
 
 /////////////////////////////////////////////////////////////////////////////////////////
 
-//command to send one byte to the LCD display (containing DATA_PORTION nibble & CTRL_PORTION nibble)
-void lcd_I2C_jts::send(uint8_t byte) 
-{ 
-    //time                bytes sent  time/Byte
-    //t= 39 microseconds      1B        39 us/B
-    //t= 52 microseconds      4B        13 us/B
-    //t= 71 microseconds      9B         8 us/B
-    //t=162 microseconds     31B         5 us/B
-    Wire.beginTransmission(_i2cLcdAddress); //~5 microseconds
-    Wire.write(byte);
-
-    // test packets
-    // Wire.write(0xFF);
-    // Wire.write(0x00);
-    // Wire.write(0B01010101);
-    // Wire.write(0x00);
-
-    Wire.endTransmission(SEND_RESTART_BIT); //Wire transmits all bytes in buffer
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
-
-// Merge the command quartet with the control command (BL EN RW RS)
-void lcd_I2C_jts::sendQuartet(uint8_t data, uint8_t includeDelayAfterWrite)
-{
-    data |= _ctrlRegister;
-  
-    //send(data); //Not necessary, per HD44780U timing diagram (page 22)
-
-    send(data | EN_BIT); // set EN ('E') line high.  Note: HD44780U latches nibble when 'E' line goes low.
-    //delayMicroseconds(1); //HD44780U requires 400 ns delay
-    send(data); //set EN ('E') line back low.  This latches data nibble into HD44780U's buffer 
-  
-    if (includeDelayAfterWrite) { delayMicroseconds(40); } //Guarantee HD44780U has processed data 
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
-
-// Take a command byte and split it in two quartets (LCD operates in 4 bit mode)
-// This is the primary method used to send data to display
+//primary method to send data to display
+//LCD operates in 4 bit mode
+//split command byte into two data nibbles 
 void lcd_I2C_jts::sendCmd(uint8_t data) //t=200 microseconds
 {
-    sendQuartet( (data & DATA_PORTION), NO_DELAY);
+    //data byte transmitted to display via two upper nibble
+    uint8_t hiNibble = ((data   ) & DATA_PORTION) | _ctrlRegister;
+    uint8_t loNibble = ((data<<4) & DATA_PORTION) | _ctrlRegister;
 
-    //JTS: Can delay as long as desired (i.e. split interrupt handler here if desired)
+    Wire.beginTransmission(_i2cLcdAddress);
 
-    sendQuartet( ((data << 4) & DATA_PORTION), ADD_DELAY);
+    Wire.write(hiNibble | EN_BIT); //data setup time
+    Wire.write(hiNibble         ); //HD44780 latches on falling edge
+    Wire.write(loNibble | EN_BIT); //data setup time
+    Wire.write(loNibble         ); //HD44780 latches on falling edge
+
+    Wire.endTransmission(); //blocks until writes finish
+
+    delayMicroseconds(40); //probably unnecessary
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -130,24 +96,36 @@ size_t lcd_I2C_jts::write(uint8_t byte)
 
 /////////////////////////////////////////////////////////////////////////////////////////
 
-// Initialization routine to set the LCD to 4 bit mode
+void lcd_I2C_jts::sendNibble(uint8_t data)
+{
+    data |= _ctrlRegister;
+
+    Wire.beginTransmission(_i2cLcdAddress);
+
+    Wire.write(data | EN_BIT);
+    Wire.write(data         ); //HD44780 latches on falling edge
+
+    Wire.endTransmission(); //blocks until writes finish
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+
+//Initialize the LCD into 4-bit mode
 void lcd_I2C_jts::initializationRoutine()
 {
-    // Init in 8-bit
-    // LiquidCrystal was outputing 0x30 4500µs - 0x30 4500µs 0x30 150µs
-    // The datasheet for the HD44780  says 0x30 4100µs - 0x30 100µs 0x30 no delay...
-    // (HD44780U datasheet, page 45)
-    // It also may be optional, useful only when:
-    //"the power supply conditions for correctly operating the internal reset circuit are not met"
-    sendQuartet( (LCD_FUNCTIONSET | LCD_FUNCTIONSET_DL_BIT), ADD_DELAY);
-    delayMicroseconds(4200); //JTS2doLater: split this function into multiple calls, so it doesn't add so much delay
-    sendQuartet( (LCD_FUNCTIONSET | LCD_FUNCTIONSET_DL_BIT), ADD_DELAY); 
-    delayMicroseconds(110);
-    sendQuartet( (LCD_FUNCTIONSET | LCD_FUNCTIONSET_DL_BIT), ADD_DELAY); 
-    //The above three commands guarantee HD44780U is in known state (see datasheet)
+    //guarantee display is in 8-bit mode by spamming the same command three times
+    //See p45 in HD44780 datasheet for delay explanation
+    sendNibble(LCD_FUNCTIONSET | LCD_FUNCTIONSET_DL_BIT); delayMicroseconds(4200); //Attempt#1 handles potential power-on reset delay
 
-    // set in 4-bit mode (Function set)
-    sendQuartet(LCD_FUNCTIONSET, ADD_DELAY);
+    //JTS2doLater: split function here to remove 4.2 ms delay //top half -> begin() //bottom half -> new state in lcdState.c machine
+
+    sendNibble(LCD_FUNCTIONSET | LCD_FUNCTIONSET_DL_BIT); delayMicroseconds( 110); //Attempt#2 handles potential nibble misalignment
+    sendNibble(LCD_FUNCTIONSET | LCD_FUNCTIONSET_DL_BIT); delayMicroseconds(  40); //Attempt#3 guaranteed to succeed 
+
+    //The above three commands guarantee HD44780U is now in 8-bit mode
+
+    //set to 4-bit mode
+    sendNibble(LCD_FUNCTIONSET);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -155,7 +133,10 @@ void lcd_I2C_jts::initializationRoutine()
 void lcd_I2C_jts::setBacklight(bool state)
 {
     setCtrlRegisterBit(BL_BIT, state);
-    send(_ctrlRegister);
+
+    Wire.beginTransmission(_i2cLcdAddress);
+    Wire.write(_ctrlRegister);
+    Wire.endTransmission();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -216,18 +197,17 @@ void lcd_I2C_jts::home()
 void lcd_I2C_jts::begin(uint8_t cols, uint8_t rows, uint8_t font)
 {
     Wire.begin();
+ 
+  //TWBR = ((F_CPU / 400000UL) - 16) / 2; //400 kHz SCL //probably not reliable with 10' cable in noisy car
+    TWBR = ((F_CPU / 200000UL) - 16) / 2; //200 kHz SCL
+  //TWBR = ((F_CPU / 100000UL) - 16) / 2; //100 kHz SCL //default value
+
     Wire.setWireTimeout(1000, true); //waits up to 1000 microseconds
     _cols = cols;
     _rows = rows;
     _font = font;
 
     // set rows start address
-    // On a 16x2:
-    //  line 1, screen 1 [0x00 ; 0x0F]
-    //  line 2, screen 1 [0x40 ; 0x4F]
-    //  line 1, screen 2 [0x10 ; 0x1F]
-    //  line 2, screen 2 [0x50 ; 0x5F]
-    // On a 20x4 (only one screen, HD44780 can only store 80 characters):
     // (Remark: on a 20x4, incrementing the cursor col give this result:
     //   Line 1 -> Line 3 -> Line 2 -> Line 4)
     //  line 1, screen 1 [0x00 ; 0x13]
@@ -235,10 +215,11 @@ void lcd_I2C_jts::begin(uint8_t cols, uint8_t rows, uint8_t font)
     //  line 3, screen 1 [0x14 ; 0x27]
     //  line 4, screen 1 [0x54 ; 0x67]
     setRowOffsets(0x00, 0x40, 0x00 + cols, 0x40 + cols);
-  
-    //delay(1000); //JTS: No reason to delay here.
 
-    send(0x00); // clear shift register data lines
+    Wire.beginTransmission(_i2cLcdAddress);
+    Wire.write(0x00); //clear shift register data lines
+    Wire.endTransmission();
+
     initializationRoutine();
 
     // first params(byte) = 0 -> Always 4bit
